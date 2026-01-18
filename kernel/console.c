@@ -125,11 +125,13 @@ panic(char *s)
 #define BACKSPACE 0x100
 #define CRTPORT 0x3d4
 static ushort *crt = (ushort*)P2V(0xb8000);  // CGA memory
+extern int do_echo;
 
 static void
 cgaputc(int c)
 {
 	int pos;
+	char star = '*';
 
 	// Cursor position: col + 80*row.
 	outb(CRTPORT, 14);
@@ -137,11 +139,16 @@ cgaputc(int c)
 	outb(CRTPORT, 15);
 	pos |= inb(CRTPORT+1);
 
+	
+
 	if(c == '\n')
 		pos += 80 - pos%80;
 	else if(c == BACKSPACE){
 		if(pos > 0) --pos;
-	} else
+	} else if(do_echo == 0){
+		crt[pos++] = (star&0xff) | 0x0700;
+	}
+	else
 		crt[pos++] = (c&0xff) | 0x0700;  // black on white
 
 	if(pos < 0 || pos > 25*80)
@@ -152,6 +159,9 @@ cgaputc(int c)
 		pos -= 80;
 		memset(crt+pos, 0, sizeof(crt[0])*(24*80 - pos));
 	}
+
+	
+
 
 	outb(CRTPORT, 14);
 	outb(CRTPORT+1, pos>>8);
@@ -190,6 +200,7 @@ void
 consoleintr(int (*getc)(void))
 {
 	int c, doprocdump = 0;
+	int param = 1;
 
 	acquire(&cons.lock);
 	while((c = getc()) >= 0){
@@ -212,6 +223,10 @@ consoleintr(int (*getc)(void))
 			}
 			break;
 		default:
+			if(param == 0){
+				consputc('*');
+				break;
+			} else 
 			if(c != 0 && input.e-input.r < INPUT_BUF){
 				c = (c == '\r') ? '\n' : c;
 				input.buf[input.e++ % INPUT_BUF] = c;

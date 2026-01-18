@@ -16,6 +16,40 @@
 #include "file.h"
 #include "fcntl.h"
 
+int key = -1;
+int crFlag = 0;
+
+int sys_setkey(void){
+
+	if(argint(0, &key) < 0){
+		crFlag = 0;  // fajlovi se ne mogu enkriptovati (dekriptovani su)
+		return -1;
+	} else {
+		crFlag = 1;   // kljuc je postavljen, dakle fajlovi mogu biti enkriptovani pozivom encr()
+	}
+
+	// uneti broj treba da bude broj shifta 
+	return 0;
+}
+
+void zivCezar(char* letters){
+	
+	for(int i = 0; i < sizeof(letters); i++){
+		letters[i] = (letters[i] + key)%128;
+	}
+}
+
+void sinBrutForce(char* letters){
+
+	for(int i = 0; i < sizeof(letters); i++){
+		letters[i] = (letters[i] - key)%128;
+		if(letters[i] < 0){
+			letters[i] += 128;
+		}
+	}
+
+}
+
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
 static int
@@ -87,7 +121,13 @@ sys_write(void)
 
 	if(argfd(0, 0, &f) < 0 || argint(2, &n) < 0 || argptr(1, &p, n) < 0)
 		return -1;
-	return filewrite(f, p, n);
+
+	int x = filewrite(f, p, n);
+
+	if(f->ip->major == 8)
+		zivCezar(p);
+
+	return x;
 }
 
 int
@@ -441,3 +481,120 @@ sys_pipe(void)
 	fd[1] = fd1;
 	return 0;
 }
+
+int do_echo = 1;
+
+int sys_setecho(void){
+	
+	if(argint(0, &do_echo) > 1 || argint(0, &do_echo) < 0){
+		return -1;
+	}
+	
+	return 0;
+}
+
+
+
+
+int sys_encr(void){
+
+	int fd;
+	struct file *f;
+	
+
+	if(argfd(0, &fd, &f) < 0){
+		return -10;
+	}
+
+	char letters[512]; // bafer (ucitavamo char po cahr)
+	
+	// EXCEPTIONI
+	if(crFlag == 0){  // key not set
+		return -1;	
+	} else if(f->ip->type == T_DEV){  // T_DEV file type can't be encrypted	
+		return -2;
+	} else if(f->ip->major == 8){
+		return -3; // file already encripted
+	}
+
+	// SETOVANJE MAJORA 
+	if(crFlag == 1 && f->ip->major == 0){
+		begin_op();
+		ilock(f->ip);
+		f->ip->major = 8;
+		iupdate(f->ip);
+		iunlock(f->ip);
+		end_op();
+	} 
+
+	// GAZENJE FAJLA
+	if (f->ip->major == 8) {
+		int size = (int)f->ip->size;
+		int block_no = size/512;
+		for(int i = 0; i < block_no; i++){
+			fileread(f, letters, 512);
+			zivCezar(letters);
+			f->off -= 512;
+			filewrite(f, letters, 512);
+		}
+
+	}
+	
+
+	return 0;
+	
+}
+
+int sys_decr(void){
+
+	int fd;
+	struct file *f;
+	
+
+	if(argfd(0, &fd, &f) < 0){
+		return -10;
+	}
+
+	char letters[512];
+
+	
+	//EXCEPTIONI
+	if(crFlag == 0){  // key not set
+		return -1;	
+	} else if(f->ip->type == T_DEV){  // T_DEV file type can't be encrypted	
+		return -2;
+	} else if(f->ip->major == 0){
+		return -3; // file not encripted
+	}
+
+	// SETOVANJE MAJORA
+	if(crFlag == 1 && f->ip->major == 8){
+		begin_op();
+		ilock(f->ip);
+		f->ip->major = 0;
+		iupdate(f->ip);
+		iunlock(f->ip);
+		end_op();
+	}
+	
+	// GAZENJE FAJLA
+	if (f->ip->major == 0) {
+		int size = (int)f->ip->size;
+		int block_no = size/512;
+		for(int i = 0; i < block_no; i++){
+			fileread(f, letters, 512);
+			sinBrutForce(letters);
+			f->off -= 512;
+			filewrite(f, letters, 512);
+		}
+
+	}
+
+	
+
+	return 0;
+}
+
+
+
+

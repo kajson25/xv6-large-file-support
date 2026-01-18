@@ -373,12 +373,14 @@ bmap(struct inode *ip, uint bn)
 	uint addr, *a;
 	struct buf *bp;
 
+	
 	if(bn < NDIRECT){
 		if((addr = ip->addrs[bn]) == 0)
 			ip->addrs[bn] = addr = balloc(ip->dev);
 		return addr;
 	}
 	bn -= NDIRECT;
+	
 
 	if(bn < NINDIRECT){
 		// Load indirect block, allocating if necessary.
@@ -386,13 +388,50 @@ bmap(struct inode *ip, uint bn)
 			ip->addrs[NDIRECT] = addr = balloc(ip->dev);
 		bp = bread(ip->dev, addr);
 		a = (uint*)bp->data;
-		if((addr = a[bn]) == 0){
+		
+		if((addr = a[bn]) == 0){ //ovde
 			a[bn] = addr = balloc(ip->dev);
 			log_write(bp);
 		}
+		
 		brelse(bp);
 		return addr;
 	}
+
+	// 13 blokova, svaki ima 512B, ali kako cuvamo int-ove, onda to posmatramo kao 128B
+	// logika za dupli indirektni
+	
+	bn -= NDIRECT;
+	
+	if(bn < MUL){
+		// Load indirect block, allocating if necessary.
+		if((addr = ip->addrs[NDIRECT+1]) == 0)
+			ip->addrs[NDIRECT+1] = addr = balloc(ip->dev);
+
+		bp = bread(ip->dev, addr);
+		a = (uint*)bp->data;
+		
+		if((addr = a[bn/NINDIRECT]) == 0){ // trazi u kom je bloku
+			a[bn/NINDIRECT] = addr = balloc(ip->dev); //ako nisam koristila blok, onda ga alociram
+			log_write(bp);
+		}
+		brelse(bp);
+
+		bp = bread(ip->dev, addr);
+		a = (uint*)bp->data;
+		
+		if((addr = a[bn%NINDIRECT]) == 0){
+			a[bn%NINDIRECT] = addr = balloc(ip->dev);
+			log_write(bp);
+		}
+		
+
+		//tu smo
+		brelse(bp);
+		return addr;
+	}
+
+	
 
 	panic("bmap: out of range");
 }
@@ -408,6 +447,8 @@ itrunc(struct inode *ip)
 	int i, j;
 	struct buf *bp;
 	uint *a;
+	struct buf *bp_sec;
+	uint *a_sec;
 
 	for(i = 0; i < NDIRECT; i++){
 		if(ip->addrs[i]){
@@ -426,6 +467,26 @@ itrunc(struct inode *ip)
 		brelse(bp);
 		bfree(ip->dev, ip->addrs[NDIRECT]);
 		ip->addrs[NDIRECT] = 0;
+	}
+
+	// logika za double
+
+	if(ip->addrs[MUL]){
+		bp = bread(ip->dev, ip->addrs[MUL]);
+		a = (uint*)bp->data;
+		for(i = 0; i < MUL; i++){
+			bp_sec = bread(ip->dev, a[i]); // uzimam adresu koja se nalazi na trenutnom bloku (a[i])
+			a_sec = (uint*)bp_sec->data;
+			for(j = 0; j < MUL; j++){
+				if(a_sec[j])
+					bfree(ip->dev, a_sec[j]);
+			}
+			brelse(bp_sec);
+			bfree(ip->dev, a[i]); /// moram da ocistim taj trenutni
+		}
+		brelse(bp);
+		bfree(ip->dev, ip->addrs[MUL]);
+		ip->addrs[MUL] = 0;
 	}
 
 	ip->size = 0;
